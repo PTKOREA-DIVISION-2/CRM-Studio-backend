@@ -17,14 +17,14 @@ os.environ.update(
 
 from app.main import app  # noqa: E402
 
-TARGET = Path(__file__).resolve().parents[2] / "web" / "openapi.json"
+TARGET = Path(__file__).resolve().parents[1] / "openapi.json"
 
 
 def main() -> int:
     text = json.dumps(app.openapi(), ensure_ascii=False, indent=2) + "\n"
     if "--check" in sys.argv:
         if not TARGET.exists() or TARGET.read_text() != text:
-            print(f"{TARGET}가 백엔드 스키마와 다릅니다. scripts/export_openapi.py를 돌리고 cd web && pnpm api 하세요.")
+            print(f"{TARGET}가 백엔드 스키마와 다릅니다. uv run python scripts/export_openapi.py로 다시 만들어 함께 커밋하세요.")
             return 1
         return 0
     TARGET.write_text(text)
