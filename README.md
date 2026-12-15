@@ -42,6 +42,15 @@ GOOGLE_CLOUD_PROJECT=<회사 GCP 프로젝트 ID>
 
 텍스트만 실제로 보려면 `IMAGE_PROVIDER=placeholder`로 둔다.
 
+## 커밋 전 비밀값 검사
+
+레포가 public이라 비밀값은 올라가기 전에 막는다. 처음 한 번 설치하면 커밋할 때마다 gitleaks가 스테이징된 내용을 검사한다.
+
+```bash
+brew install gitleaks
+git config core.hooksPath .githooks
+```
+
 ## 설정 (`.env`)
 
 | 이름 | 기본값 | 설명 |

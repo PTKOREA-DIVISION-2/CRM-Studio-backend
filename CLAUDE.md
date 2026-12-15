@@ -25,7 +25,7 @@
 
 ## 검사
 
-변경을 마치기 전에 README의 검사 명령 네 개를 돌린다. pyright는 CI에서 `continue-on-error`라 기존 오류는 남아 있지만, 새 오류는 만들지 않는다.
+파일을 고치면 `.claude/hooks/lint.py`가 그 파일에 `ruff check --fix`를 돌리고, 고치지 못한 오류는 바로 돌려준다. 변경을 마치기 전에 README의 검사 명령 네 개를 돌린다. pyright는 CI에서 `continue-on-error`라 기존 오류는 남아 있지만, 새 오류는 만들지 않는다.
 
 ## 작업 규칙
 
@@ -33,4 +33,5 @@
 - 브랜치는 `type/#이슈번호` (예: `feat/#12`, `fix/#7`).
 - 커밋 메시지는 `type: 한국어로 한 일` (예: `fix: 로그인 시도 제한 추가`). type은 `feat` `fix` `refactor` `perf` `docs` `test` `chore` `ci`.
 - PR 본문은 `.github/pull_request_template.md`를 따르고 `close #이슈번호`를 적는다.
+- 커밋할 때 `.githooks/pre-commit`(gitleaks)이 돈다. `--no-verify`로 건너뛰지 않는다. 걸리면 그 값을 지우고 다시 커밋한다.
 - 코드에 주석을 남기지 않는다. 이름과 구조로 뜻이 드러나게 쓴다.
