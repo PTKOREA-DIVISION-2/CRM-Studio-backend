@@ -8,8 +8,7 @@ import zipfile
 
 import pytest
 from conftest import complete_run, fold_input, generate, select, wait_job
-
-from app.steps import STEPS
+from crm_ai.steps import STEPS
 
 
 def test_full_flow_mock(client):

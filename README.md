@@ -7,40 +7,30 @@
           사람이 고름              사람이 고름     Pod마다 고름        최종 화면에서 편집
 ```
 
-화면은 [CRM-Studio-frontend](https://github.com/PTKOREA-DIVISION-2/CRM-Studio-frontend), AI 코드를 옮겨 갈 곳은 [CRM-Studio-ai](https://github.com/PTKOREA-DIVISION-2/CRM-Studio-ai)다.
+화면은 [CRM-Studio-frontend](https://github.com/PTKOREA-DIVISION-2/CRM-Studio-frontend), AI 생성은 [CRM-Studio-ai](https://github.com/PTKOREA-DIVISION-2/CRM-Studio-ai) 서버가 맡는다.
 
 ## 스택
 
-FastAPI · uv · LangChain · Jinja2 · SQLite. AI는 회사 GCP의 Vertex AI Gemini만 쓴다 (텍스트 `gemini-3.5-flash`, 이미지 `gemini-3.1-flash-image`). 외부 LLM API는 회사 정책상 쓸 수 없다.
+FastAPI · uv · Jinja2 · SQLite. 로그인, 실행 상태, 작업 잠금, 전이 규칙, HTML 조립, 파일 서빙을 맡는다.
+생성·수정·규칙 검사는 AI 서버를 HTTP로 부른다 (`app/ai.py`). 모델 설정(Vertex AI 등)은 AI 서버에 있다.
+
+```
+브라우저 → Next.js(프론트) → 백엔드 :8000 → AI 서버 :8100 → Vertex AI
+                                  └──── data/ (같은 폴더를 두 서버가 본다)
+```
 
 ## 실행
 
-준비물: uv 0.5 이상 (Python 3.11 이상은 uv가 받는다).
+준비물: uv 0.5 이상 (Python 3.11 이상은 uv가 받는다). **AI 서버를 먼저 켠다** (CRM-Studio-ai README). 두 레포를 같은 폴더 아래에 클론하면 AI 서버가 이 레포의 `data/`를 따로 설정 없이 쓴다.
 
 ```bash
-cp .env.example .env                        # 처음 한 번. LLM_PROVIDER=mock, IMAGE_PROVIDER=placeholder
+cp .env.example .env                        # 처음 한 번
 uv run python scripts/add_user.py <아이디>   # 로그인 계정. 비밀번호는 실행 뒤 묻고 10자 이상
 uv run uvicorn app.main:app --reload        # http://localhost:8000/docs
-curl http://localhost:8000/api/health
+curl http://localhost:8000/api/health       # "ai": "ok"면 AI 서버와 연결됨
 ```
 
-mock 모드는 모델 없이 고정 예시 안과 자리표시 이미지로 ①~④ 흐름 전체를 돌린다.
-
-### 실제 생성 (Vertex AI)
-
-```bash
-gcloud auth application-default login   # Vertex AI 권한이 있는 회사 계정
-```
-
-`.env`를 아래처럼 바꾸고 서버를 다시 켠다 (`--reload`는 `.env` 변경을 감지하지 않는다).
-
-```env
-LLM_PROVIDER=vertex
-IMAGE_PROVIDER=vertex
-GOOGLE_CLOUD_PROJECT=<회사 GCP 프로젝트 ID>
-```
-
-텍스트만 실제로 보려면 `IMAGE_PROVIDER=placeholder`로 둔다.
+AI 서버가 mock 모드면 모델 없이 고정 예시 안과 자리표시 이미지로 ①~④ 흐름 전체를 돌린다. 실제 생성으로 바꾸는 것은 AI 서버의 `.env`에서 한다.
 
 ## 커밋 전 비밀값 검사
 
@@ -55,59 +45,41 @@ git config core.hooksPath .githooks
 
 | 이름 | 기본값 | 설명 |
 |---|---|---|
-| `LLM_PROVIDER` | `mock` | `mock` / `vertex` / `openai`(Ollama·vLLM 같은 OpenAI 호환 서버) |
-| `IMAGE_PROVIDER` | `placeholder` | `placeholder` / `pool`(`assets/image_pool`) / `vertex` |
-| `GOOGLE_CLOUD_PROJECT` | | vertex일 때 필수 |
-| `GOOGLE_CLOUD_LOCATION` | `global` | |
-| `VERTEX_TEXT_MODEL` | `gemini-3.5-flash` | |
-| `VERTEX_THINKING_LEVEL` | `low` | `low`/`medium`/`high`. 높일수록 느리다 |
-| `VERTEX_IMAGE_MODEL` | `gemini-3.1-flash-image` | |
-| `VERTEX_IMAGE_FALLBACK_MODEL` | `gemini-2.5-flash-image` | 위 모델이 계속 429면 대신 쓴다. 비우면 대체하지 않는다 |
-| `IMAGE_FALLBACK_MINUTES` | `10` | 대체 모델로 넘어간 뒤 위 모델을 건너뛰는 시간 |
-| `IMAGE_CONCURRENCY` | `1` | 동시 이미지 요청 수 |
-| `NUM_OPTIONS` | `3` | 단계마다 만드는 안 개수 |
+| `AI_URL` | `http://127.0.0.1:8100` | AI 서버 주소 |
+| `AI_TIMEOUT` | `600` | AI 서버 응답을 기다리는 시간(초). 이미지는 한 장이 끝날 때마다 소식이 와서 그 사이 간격에 적용된다 |
+| `NUM_OPTIONS` | `3` | 단계마다 만드는 안 개수. AI 서버와 같게 둔다 (이미지 한도 계산·진행 표시에 쓴다) |
 | `GENERATE_LIMIT_PER_MINUTE` | `10` | 1분당 생성 요청 상한 |
-| `IMAGE_DAILY_LIMIT` | `100` | 하루 Vertex 이미지 호출 상한 (재시도 포함) |
+| `IMAGE_DAILY_LIMIT` | `100` | 하루 Vertex 이미지 호출 상한 (재시도 포함). AI 서버가 `data/usage.json`에 센 값을 생성 전에 확인한다 |
 | `UPLOAD_MAX_MB` | `10` | 올리는 제품 사진 한 장의 최대 크기 |
 | `APP_ENV` | `dev` | `prod`면 `/docs`·`/openapi.json`을 닫고 쿠키에 `Secure`를 붙인다 |
-| `LLM_BASE_URL`, `LLM_MODEL` | `http://localhost:11434/v1`, `qwen3:8b` | `LLM_PROVIDER=openai`일 때만 |
 
 ## 폴더
 
 ```
 app/
-  main.py config.py llm.py   앱, 설정, LLMClient(텍스트 AI 호출을 한곳에서)
+  main.py config.py ai.py   앱, 설정, AIClient(AI 서버 호출을 한곳에서)
   api/        auth · runs · templates · feedback · profiles · product_pages · product_images · files
-  runs/       transitions(전이 규칙) · jobs(JobManager) · generation · selection · page · template
-  core/       domain · state(RunState) · store · db · guard · render · prompts · errors · auth · templates · feedback · profile · image_check · seed · uploads
-  steps/      base(3안 병렬 + 검사) · pod · copy · image · product_page · profile · improve
-  providers/  이미지: placeholder / pool / vertex
-  prompts/    단계별 프롬프트, original/(원본 P1·P2·P3)
+  runs/       transitions(전이 규칙) · jobs(JobManager) · generation · selection · page · template · steps
+  core/       state(RunState) · store · db · guard · render · errors · auth · templates · feedback · image_check · uploads · page_fetch
+              contracts · profile · domain · seed  (AI 서버와 같은 계약 모델)
   templates/  crm.html.j2
-assets/       product/(공식 제품 사진) · image_pool/ · fonts/
-scripts/      add_user · import_runs · save_pool · export_openapi
-eval/         골든 입력·지표·LLM 심사·비교 (eval/README.md)
+assets/       product/(공식 제품 사진) · fonts/
+scripts/      add_user · import_runs · export_openapi
 tests/        pytest
-data/         app.db · runs/ · uploads/ (git 제외)
+data/         app.db · runs/ · uploads/ · usage.json (git 제외, AI 서버와 함께 씀)
 openapi.json  프론트가 받아 쓰는 API 스키마
 ```
 
-## 프롬프트
+④ HTML 템플릿은 `app/templates/crm.html.j2`다 (LLM을 쓰지 않는다). 프롬프트는 AI 서버 레포에 있다.
 
-| 파일 | 단계 |
-|---|---|
-| `app/prompts/pod.md` | ① Pod 순서·레이아웃 |
-| `app/prompts/copy.md`, `copy_*.md` | ② 카피, 과장 보정·줄이기·수정 요청 |
-| `app/prompts/image_brief.md` | ③ Pod별 이미지 연출안 |
-| `app/prompts/image_model.md` | ③ 이미지 모델 프롬프트 (P2) |
-| `app/prompts/product_page.md` | 삼성닷컴 페이지 → 입력 데이터 |
-| `app/prompts/profile.md`, `improve.md` | 제품 규칙 만들기, 피드백 개선안 |
-| `app/templates/crm.html.j2` | ④ HTML 조립 (LLM 사용 안 함) |
+## AI 서버와의 계약
 
-`## system` / `## human` 아래가 각각 시스템·사용자 메시지, `{input_data}` 같은 중괄호는 변수다. 중괄호 글자는 `{{ }}`로 쓴다.
-`.md` 프롬프트는 처음 읽은 뒤 메모리에 두므로 고친 뒤 서버를 다시 켠다. `image_model.md`와 HTML 템플릿은 매번 다시 읽는다.
+- `app/ai.py`가 AI 서버의 API를 부른다. 이미지 생성은 NDJSON 스트림으로 한 장씩 받아 실행에 바로 붙인다.
+- `app/core/contracts.py`, `state.py`, `profile.py`, `domain.py`, `seed.py`는 AI 서버에도 같은 내용으로 있다. `tests/test_contracts.py`가 두 쪽 스키마·상수가 같은지 확인한다.
+- 테스트는 AI 서버 코드(`crm-ai`, dev 의존성)를 같은 프로세스에서 mock 모드로 띄워 연결한다. AI 레포가 바뀌면 `uv lock --upgrade-package crm-ai`로 맞추고 테스트를 돌린다.
+- AI 서버가 꺼져 있으면 생성은 작업 오류로, 사람이 고친 안의 검사는 502로 "AI 서버에 연결하지 못했습니다"를 돌려준다.
 
-## API 계약
+## 프론트와의 API 계약
 
 FastAPI의 OpenAPI 스키마가 원본이다. 프론트는 이 레포의 `openapi.json`으로 타입·요청 함수·Query 훅을 만든다.
 
@@ -127,4 +99,4 @@ CI(`.github/workflows/ci.yml`)가 같은 순서로 돈다. pyright는 남은 타
 
 ## 문서
 
-설계 원칙, 흐름도, 데이터 형식, 배포·운영은 아직 이전 레포에 있다: [harinsd404/ptk-crm-studio/docs](https://github.com/harinsd404/ptk-crm-studio/tree/main/docs).
+설계 원칙, 흐름도, 데이터 형식, 배포·운영은 아직 이전 레포에 있다: [harinsd404/ptk-crm-studio/docs](https://github.com/harinsd404/ptk-crm-studio/tree/main/docs). 배포는 AI 서버(8100)가 추가된 구성으로 아직 바뀌지 않았다.

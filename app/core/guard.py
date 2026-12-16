@@ -5,8 +5,6 @@
 
 import json
 import logging
-import os
-import tempfile
 import threading
 import time
 from collections import defaultdict, deque
@@ -71,8 +69,6 @@ def images_used_today() -> int:
 
 def check_image_budget(needed: int) -> None:
     """이번 요청에 필요한 장 수가 오늘 남은 한도 안인지 생성 전에 확인한다 (비용이 드는 vertex만)."""
-    if settings.image_provider != "vertex":
-        return
     try:
         used = _read_usage()
     except UsageFileError:
@@ -87,28 +83,3 @@ def check_image_budget(needed: int) -> None:
             f"오늘 이미지 생성 한도를 넘습니다 (사용 {used}장 + 이번 {needed}장 > 한도 {settings.image_daily_limit}장). "
             "IMAGE_PROVIDER=pool로 미리 저장한 이미지를 쓰거나 IMAGE_DAILY_LIMIT을 조정해 주세요.",
         )
-
-
-def count_image_call() -> None:
-    """이미지 모델이 응답한 호출마다 센다 (다시 생성·재시도도 포함, 429 거절은 제외).
-    읽고-더하고-쓰기를 잠금 안에서 하고, 임시 파일에 쓴 뒤 바꿔치기해 쓰다 죽어도 파일이 잘리지 않는다."""
-    path = _usage_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with _usage_lock:
-        try:
-            used = _read_usage()
-        except UsageFileError:
-            # 이미 과금된 호출이라 예외로 생성을 끊지 않는다. 대신 한도를 다 쓴 것으로 기록해 이후 호출을 막는다
-            logger.error("이미지 사용량 파일이 손상되어 한도를 다 쓴 것으로 기록합니다: %s", path, exc_info=True)
-            used = settings.image_daily_limit - 1
-        usage = {"date": date.today().isoformat(), "images": used + 1}
-        fd, tmp = tempfile.mkstemp(dir=path.parent, prefix="usage.", suffix=".tmp")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(json.dumps(usage))
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp, path)
-        except BaseException:
-            Path(tmp).unlink(missing_ok=True)
-            raise

@@ -6,8 +6,7 @@ import httpx
 import pytest
 from conftest import complete_run
 
-from app.steps import product_page
-from app.steps.product_page import PageError, page_url
+from app.core import page_fetch
 
 
 @pytest.fixture
@@ -45,31 +44,10 @@ def test_wrong_password(anon_client, client):
     assert r.status_code == 401
 
 
-@pytest.mark.parametrize(
-    "url",
-    [
-        "http://169.254.169.254/latest/meta-data/",
-        "https://evil.com/sec/smartphones/x/",
-        "https://www.samsung.com.evil.com/sec/smartphones/x/",
-        "file:///etc/passwd",
-        "https://www.samsung.com/sec/",  # 제품 하나의 페이지가 아님
-    ],
-)
-def test_page_url_rejects(url):
-    with pytest.raises(PageError):
-        page_url(url)
-
-
-def test_page_url_normalizes():
-    assert page_url("http://samsung.com/sec/smartphones/galaxy-z-fold8?x=1") == (
-        "https://www.samsung.com/sec/smartphones/galaxy-z-fold8/"
-    )
-
-
 def _fetch(handler, url: str):
     async def go():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as c:
-            return await product_page._get(c, url, 10_000)
+            return await page_fetch._get(c, url, 10_000)
 
     return asyncio.run(go())
 

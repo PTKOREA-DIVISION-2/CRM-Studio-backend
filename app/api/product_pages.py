@@ -4,20 +4,13 @@ import logging
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from app.ai import AIError, ai
 from app.api.auth import CurrentUser
 from app.config import settings
 from app.core import guard
+from app.core.contracts import PageImportRequest, PageImportResult
+from app.core.page_fetch import download_image, page_client
 from app.core.uploads import InvalidImage, save_upload
-from app.steps.product_page import (
-    PageError,
-    PageImportRequest,
-    PageImportResult,
-    download_image,
-    page_client,
-)
-from app.steps.product_page import (
-    import_product_page as fetch_product_page,
-)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/product-pages", tags=["product-pages"])
@@ -30,12 +23,12 @@ async def import_product_page(body: PageImportRequest, user: CurrentUser) -> Pag
     """삼성닷컴 제품 페이지에서 제품명·컬러·Pod별 스펙(AI가 정리)과 제품 사진 후보를 가져온다. 입력 화면에 채우기 전 미리보기."""
     guard.check_generate_rate(user.id)
     try:
-        return await fetch_product_page(body)
-    except PageError as e:
-        raise HTTPException(400, str(e)) from e
-    except Exception as e:
-        logger.exception("제품 페이지 가져오기 실패")
-        raise HTTPException(502, f"제품 페이지를 정리하지 못했습니다. 잠시 뒤 다시 시도해 주세요.\n{e}") from e
+        return PageImportResult.model_validate(await ai.import_product_page(body.model_dump(mode="json")))
+    except AIError as e:
+        if e.status == 400:
+            raise HTTPException(400, e.detail) from e
+        logger.warning("제품 페이지 가져오기 실패: %s", e.detail)
+        raise HTTPException(502, f"제품 페이지를 정리하지 못했습니다. 잠시 뒤 다시 시도해 주세요.\n{e.detail}") from e
 
 
 class ImageImportRequest(BaseModel):

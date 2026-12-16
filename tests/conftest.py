@@ -2,7 +2,7 @@
 
 app.config는 import될 때 설정을 읽고, app.main은 import될 때 폴더·DB를 만든다.
 그래서 app을 import하기 전에(이 파일이 읽힐 때) 임시 폴더와 mock 모드를 환경 변수로 지정한다.
-.env에 vertex가 적혀 있어도 환경 변수가 이기므로 테스트에서 외부 모델이 호출되지 않는다.
+AI 서버(crm_ai)는 같은 프로세스에서 mock 모드로 띄워 AIClient에 연결한다. 두 앱이 같은 임시 폴더를 본다.
 """
 
 import os
@@ -21,22 +21,31 @@ os.environ.update(
     DATA_DIR=str(_ROOT / "runs"),
     DB_PATH=str(_ROOT / "app.db"),
     UPLOAD_DIR=str(_ROOT / "uploads"),
+    PRODUCT_IMAGE_DIR=str(Path(__file__).resolve().parent.parent / "assets" / "product"),
     GENERATE_LIMIT_PER_MINUTE="100000",
     IMAGE_DAILY_LIMIT="100000",
     BASE_PATH="",
 )
 
+import httpx  # noqa: E402
+from crm_ai.config import settings as ai_settings  # noqa: E402
+from crm_ai.main import app as ai_app  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from app.config import settings  # noqa: E402
 
-# 위 지정이 먹지 않았다면 실제 모델을 부를 수 있으니 바로 멈춘다
-assert settings.llm_provider == "mock" and settings.image_provider == "placeholder", "테스트는 mock 모드에서만 돈다"
-assert settings.db_path.is_relative_to(_ROOT)
+assert ai_settings.llm_provider == "mock" and ai_settings.image_provider == "placeholder", "테스트는 mock 모드에서만 돈다"
+assert settings.db_path.is_relative_to(_ROOT) and ai_settings.data_dir == settings.data_dir
 
+from app.ai import ai  # noqa: E402
 from app.core.auth import set_user  # noqa: E402
 from app.core.seed import FOLD_TEMPLATE  # noqa: E402
 from app.main import app  # noqa: E402
+
+ai.use(
+    lambda: httpx.AsyncClient(transport=httpx.ASGITransport(app=ai_app), base_url="http://ai"),
+    lambda: TestClient(ai_app, base_url="http://ai"),
+)
 
 PASSWORD = "pw-1234-test"
 

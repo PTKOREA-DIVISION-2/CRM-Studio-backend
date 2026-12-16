@@ -5,10 +5,8 @@ from fastapi.openapi.utils import get_openapi
 from pydantic import BaseModel, Field, create_model
 from pydantic.json_schema import models_json_schema
 
+from app.core.contracts import CopyOption, ImageOption, PodOption, PodPlanItem
 from app.core.state import Option, SlotState
-from app.steps.copy import CopyOption
-from app.steps.image import ImageOption
-from app.steps.pod import PodOption, PodPlanItem
 
 _REF = "#/components/schemas/{model}"
 

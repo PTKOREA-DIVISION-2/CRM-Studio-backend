@@ -20,3 +20,7 @@ class Conflict(AppError):
 
 class Unprocessable(AppError):
     status = 422
+
+
+class BadGateway(AppError):
+    status = 502

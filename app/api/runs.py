@@ -18,7 +18,6 @@ from app.runs import generation, page, selection, template
 from app.runs.jobs import jobs
 from app.runs.page import PageEdit
 from app.runs.transitions import is_done
-from app.steps import STEPS, Step
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/runs", tags=["runs"])
@@ -76,10 +75,10 @@ def _get_run(run_id: str, user: User) -> RunState:
     return run
 
 
-def _get_step(step_name: str) -> Step:
-    if step_name not in STEPS:
+def _get_step(step_name: str) -> str:
+    if step_name not in STEP_ORDER:
         raise HTTPException(404, f"알 수 없는 단계입니다: {step_name} (가능: {', '.join(STEP_ORDER)})")
-    return STEPS[step_name]
+    return step_name
 
 
 def _log_request(run: RunState, user: User, step: str, pod: str | None, text: str, source: str) -> None:

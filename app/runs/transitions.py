@@ -1,12 +1,12 @@
 import hashlib
 import json
 
+from app.ai import AIError, ai
 from app.core import store
 from app.core.domain import LAYOUT_RATIOS, NO_SAFE_ZONE
+from app.core.errors import BadGateway
 from app.core.render import build_html_input, render_crm
 from app.core.state import MAIN_SLOT, STEP_ORDER, RunState
-from app.steps import STEPS
-from app.steps.copy import CopyOption
 
 COPY_CHANGED = "이미지를 만든 뒤 이 Pod의 카피가 바뀌었습니다"
 
@@ -76,12 +76,20 @@ def follow_pod_order(run: RunState) -> None:
         return
     order = [item["pod"] for item in run.selected("pod")["items"]]
     rank = {pod: i for i, pod in enumerate(order)}
-    step = STEPS["copy"]
-    for option in [*slot.options, *([slot.edited] if slot.edited else []), *slot.kept_edits.values()]:
-        pods = sorted(option.content["pods"], key=lambda p: rank.get(p["pod"], len(order)))
-        copy = CopyOption.model_validate({**option.content, "pods": pods})
-        option.warnings = step.postprocess(run, MAIN_SLOT, copy)
-        option.content = copy.model_dump()
+    options = [*slot.options, *([slot.edited] if slot.edited else []), *slot.kept_edits.values()]
+    items = [
+        (option.angle, {**option.content, "pods": sorted(option.content["pods"], key=lambda p: rank.get(p["pod"], len(order)))}, False)
+        for option in options
+    ]
+    if not items:
+        return
+    try:
+        checked = ai.options("copy", run, MAIN_SLOT, items)
+    except AIError as e:
+        raise BadGateway(f"바뀐 Pod 순서로 카피를 다시 검사하지 못했습니다.\n{e.detail}") from e
+    for option, result in zip(options, checked):
+        option.warnings = result.warnings
+        option.content = result.content
 
 
 def render(run: RunState) -> None:

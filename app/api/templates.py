@@ -4,8 +4,10 @@ import logging
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from app.ai import AIError, ai
 from app.api.auth import CurrentUser
 from app.core import feedback, guard, templates
+from app.core.contracts import ProposalDraft
 from app.core.profile import FOLD_PROFILE, ProductProfile
 from app.core.templates import (
     ProfileConflict,
@@ -15,7 +17,6 @@ from app.core.templates import (
     TemplateOut,
     TemplateSummary,
 )
-from app.steps.improve import note_text, propose
 
 logger = logging.getLogger(__name__)
 
@@ -108,17 +109,19 @@ async def propose_profile(template_id: int, user: CurrentUser) -> ProfileVersion
         raise HTTPException(400, "이 템플릿에 확인 전 피드백이 없습니다.")
     guard.check_generate_rate(user.id)
     current = template.profile or FOLD_PROFILE
+    body = {"current": current.model_dump(mode="json"), "items": [item.model_dump(mode="json") for item in items]}
     try:
-        draft = await propose(current, items)
-    except Exception as e:
-        logger.exception("프로필 개선안 생성 실패")
-        raise HTTPException(502, f"AI가 개선안을 만들지 못했습니다. 잠시 뒤 다시 시도해 주세요.\n{e}") from e
+        result = await ai.propose(body)
+    except AIError as e:
+        logger.warning("프로필 개선안 생성 실패: %s", e.detail)
+        raise HTTPException(502, f"AI가 개선안을 만들지 못했습니다. 잠시 뒤 다시 시도해 주세요.\n{e.detail}") from e
+    draft = ProposalDraft.model_validate(result["draft"])
     return await asyncio.to_thread(
         templates.add_proposal,
         template_id,
         draft.profile,
         user.id,
-        note_text(draft),
+        result["note"],
         draft.addressed_feedback,
         template.profile_version,
     )

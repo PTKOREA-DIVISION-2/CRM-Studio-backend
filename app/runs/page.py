@@ -13,7 +13,6 @@ from app.core.render import build_html_input, render_crm
 from app.core.state import MAIN_SLOT, ImageAdjust, RunState
 from app.runs.selection import edited_option, ensure_idle
 from app.runs.transitions import apply_change, missing_steps, render, snapshot
-from app.steps import STEPS
 
 FONTS_DIR = BACKEND_DIR / "assets" / "fonts"
 
@@ -42,7 +41,7 @@ def _edit_selected(run: RunState, step_name: str, change: Callable[[dict[str, An
     current = slot.selected_option
     assert slot.selected is not None and current is not None
     before = snapshot(run)
-    slot.edited = edited_option(STEPS[step_name], run, MAIN_SLOT, current.angle, change(current.content))
+    slot.edited = edited_option(step_name, run, MAIN_SLOT, current.angle, change(current.content))
     apply_change(run, step_name, before)
 
 

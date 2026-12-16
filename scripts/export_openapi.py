@@ -11,8 +11,6 @@ os.environ.update(
     DB_PATH=str(_scratch / "app.db"),
     DATA_DIR=str(_scratch / "data"),
     UPLOAD_DIR=str(_scratch / "uploads"),
-    LLM_PROVIDER="mock",
-    IMAGE_PROVIDER="placeholder",
 )
 
 from app.main import app  # noqa: E402

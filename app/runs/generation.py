@@ -2,30 +2,29 @@ import asyncio
 import logging
 from typing import cast
 
+from app.ai import ai
 from app.config import settings
 from app.core import store
 from app.core.errors import BadRequest
 from app.core.state import Option, RunState, SlotState, StepName
 from app.runs.jobs import JobFailed, check_basis, jobs, mutate
+from app.runs.steps import check_revisable, step_slots
 from app.runs.transitions import apply_change, basis_changed, snapshot
-from app.steps.base import Step
-from app.steps.copy import CopyOption, CopyStep
-from app.steps.image import ImageOption, ImageStep
 
 logger = logging.getLogger(__name__)
 
 
-def target_slots(run: RunState, step: Step, slot: str | None, requested: list[str] | None) -> list[str]:
-    previous = run.previous_step(step.name)
+def target_slots(run: RunState, step: str, slot: str | None, requested: list[str] | None) -> list[str]:
+    previous = run.previous_step(step)
     if previous and not run.is_complete(previous):
         raise BadRequest(f"먼저 '{previous}' 단계에서 안을 선택해야 합니다.")
-    all_slots = step.slots(run)
+    all_slots = step_slots(run, step)
     names = requested or ([slot] if slot is not None else [])
-    if len(names) > 1 and step.name != "image":
+    if len(names) > 1 and step != "image":
         raise BadRequest("여러 슬롯을 한 번에 만드는 것은 이미지 단계만 됩니다.")
     for name in names:
         if name not in all_slots:
-            raise BadRequest(f"'{step.name}' 단계에 없는 슬롯입니다: {name} (가능: {', '.join(all_slots)})")
+            raise BadRequest(f"'{step}' 단계에 없는 슬롯입니다: {name} (가능: {', '.join(all_slots)})")
     return list(dict.fromkeys(names)) or all_slots
 
 
@@ -33,15 +32,15 @@ def single(slots: list[str], requested: bool) -> str | None:
     return slots[0] if requested and len(slots) == 1 else None
 
 
-async def generate(run: RunState, step: Step, slots: list[str], requested: bool, feedback: str | None) -> RunState:
-    if isinstance(step, ImageStep):
-        return await _generate_images(run, step, slots, feedback)
-    step_name = cast(StepName, step.name)
+async def generate(run: RunState, step: str, slots: list[str], requested: bool, feedback: str | None) -> RunState:
+    if step == "image":
+        return await _generate_images(run, slots, feedback)
+    step_name = cast(StepName, step)
     slot = single(slots, requested)
 
     async def work() -> None:
         try:
-            generated = await step.generate(run, slots, feedback)
+            generated = await ai.generate(step_name, run, slots, feedback)
         except Exception as e:
             logger.exception("%s 단계 생성 실패", step_name)
             raise JobFailed(f"'{step_name}' 생성에 실패했습니다. 다시 생성해 주세요.\n{e}") from e
@@ -60,7 +59,7 @@ async def generate(run: RunState, step: Step, slots: list[str], requested: bool,
     return await jobs.start(run.id, "generate", step_name, work, slot=slot)
 
 
-async def _generate_images(run: RunState, step: ImageStep, slots: list[str], feedback: str | None) -> RunState:
+async def _generate_images(run: RunState, slots: list[str], feedback: str | None) -> RunState:
     backup: dict[str, SlotState | None] = {}
     html_backup: list[str | None] = [None]
 
@@ -101,7 +100,7 @@ async def _generate_images(run: RunState, step: ImageStep, slots: list[str], fee
 
     async def work() -> None:
         try:
-            await step.generate(run, slots, feedback, on_option)
+            await ai.generate_images(run, slots, feedback, on_option)
             store.mutate_run(run.id, check_basis)
         except asyncio.CancelledError:
             store.mutate_run(run.id, restore)
@@ -118,15 +117,14 @@ async def _generate_images(run: RunState, step: ImageStep, slots: list[str], fee
     return await jobs.start(run.id, "generate", "image", work, slot=single(slots, True), targets=slots, on_start=start)
 
 
-def revision_base(run: RunState, step: Step, slot_name: str, index: int, pods: list[str]) -> Option:
-    if not isinstance(step, ImageStep | CopyStep):
-        raise BadRequest("수정 요청은 카피와 이미지 단계에서만 할 수 있습니다.")
-    slot = run.steps[step.name].slots.get(slot_name)
+def revision_base(run: RunState, step: str, slot_name: str, index: int, pods: list[str]) -> Option:
+    check_revisable(step)
+    slot = run.steps[step].slots.get(slot_name)
     if slot is None:
-        raise BadRequest(f"'{step.name}' 단계에 생성된 '{slot_name}' 슬롯이 없습니다.")
+        raise BadRequest(f"'{step}' 단계에 생성된 '{slot_name}' 슬롯이 없습니다.")
     if not 0 <= index < len(slot.options):
         raise BadRequest(f"고칠 수 있는 안은 0~{len(slot.options) - 1}번입니다.")
-    if isinstance(step, ImageStep):
+    if step == "image":
         return slot.options[index]
     if not pods:
         raise BadRequest("카피 수정 요청에는 고칠 Pod(pods)가 필요합니다.")
@@ -136,21 +134,20 @@ def revision_base(run: RunState, step: Step, slot_name: str, index: int, pods: l
     return base
 
 
-async def revise(run: RunState, step: Step, slot_name: str, index: int, pods: list[str], request: str) -> RunState:
+async def revise(run: RunState, step: str, slot_name: str, index: int, pods: list[str], request: str) -> RunState:
     base = revision_base(run, step, slot_name, index, pods)
-    if isinstance(step, ImageStep):
-        return await _revise_image(run, step, slot_name, index, base, request)
-    return await _revise_copy(run, cast(CopyStep, step), slot_name, index, base, pods, request)
+    if step == "image":
+        return await _revise_image(run, slot_name, index, base, request)
+    return await _revise_copy(run, slot_name, index, base, pods, request)
 
 
-async def _revise_image(run: RunState, step: ImageStep, slot_name: str, index: int, base: Option, request: str) -> RunState:
+async def _revise_image(run: RunState, slot_name: str, index: int, base: Option, request: str) -> RunState:
     async def work() -> None:
         try:
-            revised = await step.revise_option(run, slot_name, ImageOption.model_validate(base.content), request)
+            option = await ai.revise_image(run, slot_name, f"{index + 1}번 수정 · {request}", base.content, request)
         except Exception as e:
             logger.exception("image 수정 요청 실패")
             raise JobFailed(f"수정 요청을 처리하지 못했습니다. 다시 시도해 주세요.\n{e}") from e
-        option = step.make_option(run, slot_name, f"{index + 1}번 수정 · {request}", revised)
 
         def add(fresh: RunState) -> None:
             check_basis(fresh)
@@ -167,16 +164,13 @@ async def _revise_image(run: RunState, step: ImageStep, slot_name: str, index: i
     return await jobs.start(run.id, "revise", "image", work, slot=slot_name)
 
 
-async def _revise_copy(run: RunState, step: CopyStep, slot_name: str, index: int, base: Option, pods: list[str], request: str) -> RunState:
-    copy = CopyOption.model_validate(base.content)
-
+async def _revise_copy(run: RunState, slot_name: str, index: int, base: Option, pods: list[str], request: str) -> RunState:
     async def work() -> None:
         try:
-            revised = await step.revise_pods(run, copy, pods, request)
+            edited = await ai.revise_copy(run, slot_name, base.angle, base.content, pods, request)
         except Exception as e:
             logger.exception("copy 수정 요청 실패")
             raise JobFailed(f"수정 요청을 처리하지 못했습니다. 다시 시도해 주세요.\n{e}") from e
-        edited = step.make_option(run, slot_name, base.angle, revised)
 
         def apply(fresh: RunState) -> None:
             check_basis(fresh)

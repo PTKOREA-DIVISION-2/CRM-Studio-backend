@@ -2,6 +2,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from app.ai import AIError, ai
 from app.api import auth, feedback, files, openapi, product_images, product_pages, profiles, runs, templates
 from app.config import BACKEND_DIR, settings
 from app.core import store
@@ -9,8 +10,6 @@ from app.core.auth import SESSION_COOKIE, user_from_token
 from app.core.db import init_db
 from app.core.errors import AppError
 from app.core.guard import images_used_today
-from app.llm import llm
-from app.providers.image import active_image_model
 
 settings.data_dir.mkdir(parents=True, exist_ok=True)
 settings.upload_dir.mkdir(parents=True, exist_ok=True)
@@ -103,13 +102,17 @@ openapi.install(app)
 
 
 @app.get("/api/health")
-def health() -> dict[str, str]:
+async def health() -> dict[str, str]:
+    try:
+        model = await ai.health()
+    except AIError as e:
+        model = {"ai": f"연결 안 됨: {e.detail}"}
     return {
         "status": "ok",
-        "llm_provider": settings.llm_provider,
-        "llm_model": llm.model_name,
-        "image_provider": settings.image_provider,
-        "image_model": active_image_model() if settings.image_provider == "vertex" else "-",
+        "ai": model.get("ai", "ok"),
+        "llm_provider": str(model.get("llm_provider", "-")),
+        "llm_model": str(model.get("llm_model", "-")),
+        "image_provider": str(model.get("image_provider", "-")),
+        "image_model": str(model.get("image_model", "-")),
         "images_today": f"{images_used_today()}/{settings.image_daily_limit}",
     }
-
